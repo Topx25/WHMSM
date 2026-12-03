@@ -848,6 +848,34 @@ function smpro_im_docroots($account) {
 }
 
 /* ============================ classification ============================ */
+/**
+ * Is this event a known, verified crawler that merely hit a rate limit (HTTP 429) - not an attack?
+ *
+ * The WAF counts a 429 (Too Many Requests) the same as a block, so Facebook/Google/Bing link-preview and
+ * indexing bots - which crawl a busy store fast enough to trip the per-IP rate limit on perfectly ordinary
+ * URLs (/item/, /tag/) - show up as "WAF Block (other)" attacks. They are not attackers: they are legitimate
+ * crawlers whose traffic is good for the store (link previews, search indexing), only asked to slow down.
+ *
+ * STRICT by design, so a real attack is never hidden:
+ *   1. The HTTP code must be EXACTLY 429. A 403/404/5xx is a real block or a real probe, never this.
+ *   2. The address must be PROVABLY inside a known crawler's PUBLISHED ranges (smpro_fw_allow_covers), i.e.
+ *      Googlebot / Meta / Bing / OpenAI - NOT merely "on Google Cloud" or carrying a spoofable UA. An attacker
+ *      renting a Google Cloud box to scan for /.env does NOT sit in Googlebot's announced ranges, so it stays
+ *      an attack. Verification is by IP alone (no User-Agent), because a UA can be forged and is often absent
+ *      in the modsec record.
+ * Returns the crawler's display name when both hold, else ''.
+ */
+function smpro_im_ratelimited_crawler(string $ip, int $code): string {
+    if ($code !== 429) return '';
+    if (!function_exists('smpro_fw_allow_covers')) return '';
+    // the allow-list provider keys that are genuine crawlers (ranges published + IP-verifiable). A mail or CDN
+    // range is deliberately NOT here: this names only indexing/preview bots whose 429 is harmless.
+    static $crawlerName = [
+        'googlebot' => 'Googlebot', 'meta' => 'Facebook / Meta', 'bingbot' => 'Bingbot', 'openai' => 'OpenAI (GPTBot)',
+    ];
+    $key = (string)smpro_fw_allow_covers($ip);
+    return $crawlerName[$key] ?? '';
+}
 function smpro_im_classify($text) {
     $t = strtolower($text);
     $has = function ($n) use ($t) { foreach ((array)$n as $x) if (strpos($t, $x) !== false) return true; return false; };
@@ -943,6 +971,10 @@ function smpro_im_exploit_kind($kind) {
  */
 function smpro_im_is_monitor(array $e): bool {
     if (!empty($e['blocked'])) return false;
+    // A verified crawler that only tripped the rate limit (429) is not an attack: keep it out of every attack
+    // count even though its code is >= 400. The classifier set this kind only after proving the IP is inside a
+    // known crawler's published ranges, so it cannot be a spoofed attacker.
+    if (($e['kind'] ?? '') === 'Rate-limited (crawler)') return true;
     $code = (int)($e['code'] ?? 0);
     if ($code !== 0 && ($code < 200 || $code >= 400)) return false;
     return smpro_im_sev_rank((string)($e['severity'] ?? '')) <= 2;   // notice / debug / info / unknown
@@ -971,7 +1003,20 @@ function smpro_im_parse_modsec($bytes, $cap, $fromTs = 0, bool $withMonitor = fa
                 if ($viaProxy !== '' && smpro_ip_is_external($viaProxy)) { $cur['ip'] = $viaProxy; $cur['via_proxy'] = 1; }
             }
             // Drop noise: an unresolved Cloudflare edge IP or any private/local/loopback IP is not a real attacker.
-            if (!smpro_im_is_noise_ip($cur['ip'])) { $cur['kind'] = smpro_im_classify($cur['msg'] . ' ' . $cur['tag']); if ($cur['kind'] === 'WAF Block (other)' && smpro_im_recon_path($cur['uri'])) $cur['kind'] = 'Scanner / Recon'; $cur['monitor'] = smpro_im_is_monitor($cur) ? 1 : 0; $events[] = $cur; }
+            if (!smpro_im_is_noise_ip($cur['ip'])) {
+                $cur['kind'] = smpro_im_classify($cur['msg'] . ' ' . $cur['tag']);
+                if ($cur['kind'] === 'WAF Block (other)' && smpro_im_recon_path($cur['uri'])) $cur['kind'] = 'Scanner / Recon';
+                // A verified indexing/preview bot that only hit the rate limit (429) is not an attack: label it as
+                // such so it stops reading as a WAF-blocked attacker. Strict - exact 429 + IP inside the crawler's
+                // published ranges - so a real probe (e.g. a Google-Cloud box scanning for /.env, 404) is untouched.
+                elseif ($cur['kind'] === 'WAF Block (other)' && ($cwl = smpro_im_ratelimited_crawler((string)$cur['ip'], (int)($cur['code'] ?? 0))) !== '') {
+                    $cur['kind'] = 'Rate-limited (crawler)';
+                    $cur['crawler'] = $cwl;
+                    if (smpro_im_sev_rank((string)($cur['severity'] ?? '')) > 2) $cur['severity'] = 'notice';   // never above notice for a known good bot
+                }
+                $cur['monitor'] = smpro_im_is_monitor($cur) ? 1 : 0;
+                $events[] = $cur;
+            }
         }
         $cur = null;
     };

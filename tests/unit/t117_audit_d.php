@@ -50,8 +50,18 @@ has($df, "if (!function_exists('posix_getpwnam')) {", 'P-H2: posix polyfill');
 require_once SMPRO_BASE . '/includes/helpers.php';
 $y = (int)date('Y');
 ok(smpro_syslog_ts('Jan 3 10:00:00', $y) <= time() + 86400, 'P-M1: a stamp is never a year ahead');
-$future = date('M j H:i:s', time() + 30 * 86400);
-is_eq(date('Y', smpro_syslog_ts($future, $y)), (string)($y - 1), 'P-M1: a stamp ahead of now belongs to last year');
+// A syslog stamp with no year, which read with the CURRENT year would land clearly in the future, must roll back
+// to last year (syslog records the past, not the future). Pick a month/day that is still ahead of now WITHIN this
+// same calendar year, so the test holds in any month - unlike a naive "+30 days", which in late December rolls
+// into next January and is then actually a PAST date this year. If today is 31 Dec (nothing later this year), the
+// property is vacuous, so skip rather than assert a false expectation.
+$mkStamp = function (int $daysAhead) { $t = time() + $daysAhead * 86400; return [date('M j H:i:s', $t), (int)date('Y', $t)]; };
+[$future, $futYear] = $mkStamp(20);
+if ($futYear === $y) {   // the +20d stamp is still in THIS year -> reading it with $y is in the future -> rolls back
+    is_eq((int)date('Y', smpro_syslog_ts($future, $y)), $y - 1, 'P-M1: a future-reading stamp this year rolls back to last year');
+} else {
+    tap_skip('P-M1: within ~20 days of year-end; the future-this-year case does not apply today');
+}
 is_eq(smpro_login_ts('07/Oct/2026:10:20:30 +0000'), strtotime('7 Oct 2026 10:20:30 +0000'), 'P-M2: the webmail stamp is read');
 is_eq(smpro_login_ts('2026-10-07 10:20:30 +0000'), strtotime('2026-10-07 10:20:30 +0000'), 'P-M2: the ISO stamp is read');
 is_eq(smpro_login_ts('garbage'), 0, 'P-M2: an unreadable stamp is 0');
