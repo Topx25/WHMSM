@@ -1561,11 +1561,20 @@ function smpro_im_is_noise_ip($ip) {
 }
 
 /** Orchestrated block: CSF + Cloudflare (per settings), with safety guards. Returns combined result. */
-function smpro_im_block_ip($ip, $note = '') {
+function smpro_im_block_ip($ip, $note = '', bool $force = false) {
     if (!filter_var($ip, FILTER_VALIDATE_IP))                                  return ['ok'=>false,'msg'=>'invalid IP'];
     if (function_exists('smpro_is_server_ip') && smpro_is_server_ip($ip))       return ['ok'=>false,'msg'=>'refused: server IP'];
     if (function_exists('smpro_ip_is_external') && !smpro_ip_is_external($ip))  return ['ok'=>false,'msg'=>'refused: private/local IP'];
     if (smpro_im_allowlisted($ip))                                             return ['ok'=>false,'msg'=>'refused: allowlisted'];
+    // Home-region protection at the ONE choke point every blocker passes through. A RESIDENTIAL address in a
+    // configured home region (smpro_im_region_status = core_protected) is a customer, never auto-blocked. Several
+    // automatic callers (Bot Guard, Account Audit, Site Watch, the Telegram bot) called this directly WITHOUT the
+    // region check the intrusion scanner already does, so a home-region customer could still be denied by one of
+    // them - which is how an AU residential customer ended up in csf.deny. Enforcing it here covers every caller.
+    // Datacenter/hosting IPs in the home region are NOT protected (region_status returns 'normal' for them), and a
+    // human who clicks Block passes $force=true to override - a deliberate manual decision is always honoured.
+    if (!$force && function_exists('smpro_im_region_status') && smpro_im_region_status($ip) === 'core_protected')
+        return ['ok'=>false,'msg'=>'refused: home-region residential IP (a customer) — never auto-blocked. Use the manual Block to override if you really mean it.','region_protected'=>true];
     // NEVER CSF-block a Cloudflare edge IP - it fronts inbound traffic for EVERY site on the box, so a deny would
     // black-hole all of them. The real client is in CF-Connecting-IP (the WAF path already resolves it). Block at CF.
     if (smpro_ip_is_cloudflare($ip))                                           return ['ok'=>false,'msg'=>'refused: Cloudflare edge IP — blocking it would cut ALL inbound traffic to every site. Block the real client (CF-Connecting-IP) at Cloudflare, not CSF.'];

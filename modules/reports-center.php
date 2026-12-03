@@ -671,7 +671,7 @@ if ($reqMethod === 'POST' && in_array(($_POST['rc_action'] ?? ''), ['block','all
     smpro_require_valid_csrf('rc_action'); smpro_require_root();
     header('Content-Type: application/json');
     $ip = trim((string)($_POST['ip'] ?? ''));
-    $r = $_POST['rc_action'] === 'allow' ? smpro_im_allow_ip($ip) : smpro_im_block_ip($ip, 'reports-center');
+    $r = $_POST['rc_action'] === 'allow' ? smpro_im_allow_ip($ip) : smpro_im_block_ip($ip, 'reports-center', true);   // manual button: $force overrides home-region protection (a deliberate human decision)
     smpro_audit('reports_center_' . $_POST['rc_action'], ['ip'=>$ip,'ok'=>$r['ok']]);
     echo json_encode(['ip'=>$ip] + $r, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE); exit;
 }

@@ -170,7 +170,7 @@ if ($reqMethod === 'POST' && ($_POST['im_action'] ?? '') === 'block') {
     $res = [];
     foreach ($ips as $ip) {
         // a strict /24 CIDR blocks the whole subnet (guards inside); anything else is a single IP as before
-        $r = preg_match('#^(\d{1,3}\.){3}0/24$#', $ip) ? smpro_im_block_subnet24($ip) : smpro_im_block_ip($ip, 'manual block');
+        $r = preg_match('#^(\d{1,3}\.){3}0/24$#', $ip) ? smpro_im_block_subnet24($ip) : smpro_im_block_ip($ip, 'manual block', true);   // manual button: $force overrides home-region protection
         smpro_audit('intrusion_block', ['ip'=>$ip,'ok'=>$r['ok']]); $res[] = ['ip'=>$ip] + $r;
     }
     $allOk = $res ? array_reduce($res, fn($a,$r)=>$a && !empty($r['ok']), true) : false;   // honest: true only if EVERY block really enforced

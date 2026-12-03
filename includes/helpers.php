@@ -2490,6 +2490,13 @@ function smpro_fw_unblock_engines(string $ip): array {
         }
         if ($n) $done[] = 'nftables';
     }
+    // cPHulk (cPanel's brute-force blocker) keeps its own temp/perm bans in nftables sets + a login-failure
+    // history, separate from csf.deny. An allow that leaves the IP in a cPHulk ban is the same locked-out
+    // customer, so clear its failure history too. Only act when WHM's API is present (a cPanel server).
+    if (is_executable('/usr/local/cpanel/bin/whmapi1')) {
+        $o = (string)@shell_exec('timeout 30 /usr/local/cpanel/bin/whmapi1 flush_cphulk_login_history_for_ips ip=' . $e . ' 2>&1');
+        if (stripos($o, 'result: 1') !== false || stripos($o, "result: '1'") !== false) $done[] = 'cPHulk';
+    }
     return $done;
 }
 
