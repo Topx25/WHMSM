@@ -1263,16 +1263,36 @@ function smpro_im_allow_ip($ip) {
     $parts = ['plugin allowlist'];
     $csf = smpro_im_csf_bin();
     if ($csf !== '') {
-        @shell_exec('timeout 25 ' . escapeshellarg($csf) . ' -dr ' . escapeshellarg($ip) . ' 2>&1');   // lift any deny
+        // Lift the deny FIRST and VERIFY it actually went: `csf -dr` used to run blind, so when a deny lingered
+        // (csf.deny had the line more than once, or csf was desynced) the panel still reported "allowed" while the
+        // IP stayed BLOCKED - a residential customer locked out with a green banner. Now we re-run -dr while the IP
+        // is still denied (bounded), then strip the exact line from csf.deny directly if csf is a no-op, and only
+        // claim "unblocked" when smpro_csf_denied() finally reports it gone.
+        $wasDenied = function_exists('smpro_csf_denied') && smpro_csf_denied($ip);
+        if ($wasDenied) {
+            for ($i = 0; $i < 3 && smpro_csf_denied($ip); $i++) @shell_exec('timeout 25 ' . escapeshellarg($csf) . ' -dr ' . escapeshellarg($ip) . ' 2>&1');
+            if (smpro_csf_denied($ip) && is_file('/etc/csf/csf.deny') && is_writable('/etc/csf/csf.deny')) {
+                // csf refused to remove it (or left a duplicate): strip every matching line from the file by hand.
+                $lines = file('/etc/csf/csf.deny', FILE_IGNORE_NEW_LINES) ?: [];
+                $kept = array_values(array_filter($lines, fn($l) => !preg_match('/^\s*' . preg_quote($ip, '/') . '(\s|$|#|\/)/', $l)));
+                if (count($kept) !== count($lines)) { @file_put_contents('/etc/csf/csf.deny', ($kept ? implode("\n", $kept) . "\n" : ''), LOCK_EX); @shell_exec('timeout 25 ' . escapeshellarg($csf) . ' -r >/dev/null 2>&1'); }
+            }
+            clearstatcache();
+            $parts[] = smpro_csf_denied($ip) ? 'CSF unblock FAILED (still in csf.deny)' : 'CSF unblock';
+        }
         $out = (string)@shell_exec('timeout 25 ' . escapeshellarg($csf) . ' -a ' . escapeshellarg($ip) . ' ' . escapeshellarg('smpro allow ' . date('Y-m-d H:i')) . ' 2>&1');
         $parts[] = stripos($out, 'error') === false ? 'CSF allow' : 'CSF error';
     }
     if (!empty($c['use_cloudflare']) && function_exists('smpro_cf_unblock_ip') && smpro_cf_configured()) { $r = @smpro_cf_unblock_ip($ip); if (!empty($r['ok'])) $parts[] = 'CF unblock'; }
+    // Lift the block from every OTHER engine too (Imunify360 / BitNinja / firewalld / ufw / raw iptables / nft) -
+    // an allow that leaves the IP denied in Imunify is the same locked-out customer with a green banner.
+    if (function_exists('smpro_fw_unblock_engines')) { $eng = smpro_fw_unblock_engines($ip); if ($eng) $parts[] = 'lifted: ' . implode('+', $eng); }
     // Apply to the LIVE firewall too (top-of-INPUT ACCEPT) so the unblock/allow takes effect even if CSF is
-    // disabled/desynced and the old drop rules (incl. Imunify360) are still loaded - otherwise it may not stick.
+    // disabled/desynced and the old drop rules are still loaded - otherwise it may not stick.
     if (function_exists('smpro_fw_iptables_allow')) { $live = smpro_fw_iptables_allow($ip); if ($live !== '') $parts[] = 'live iptables'; }
     if (function_exists('smpro_im_blocked_forget')) smpro_im_blocked_forget($ip);   // drop from the blocked set so it no longer shows "✓ Blocked"
-    return ['ok'=>true,'msg'=>implode(' · ', $parts)];
+    $stillDenied = function_exists('smpro_csf_denied') && smpro_csf_denied($ip);
+    return ['ok'=> !$stillDenied, 'msg'=>implode(' · ', $parts)];
 }
 
 function smpro_in_stats($sinceTs) {
