@@ -165,6 +165,13 @@ function smpro_gl_exempt(string $ip): string {
     if (function_exists('smpro_ip_is_cloudflare') && smpro_ip_is_cloudflare($ip)) return 'a Cloudflare edge address (blocking it would cut every proxied site; the real client is behind it)';
     if (function_exists('smpro_fw_allow_covers') && smpro_fw_allow_covers($ip) !== '') return 'on the firewall allow-list';
     if (function_exists('smpro_im_allowlisted') && smpro_im_allowlisted($ip)) return 'on the plugin allow-list';
+    // A never-block mail provider (Microsoft 365 / Outlook, Google) must be exempt from the country login lock
+    // too: a customer's mailbox synced through Outlook/Gmail connects from the provider's own servers, which are
+    // almost never in the home region, so the lock was blocking legitimate mail access (e.g. an Outlook IMAP
+    // sync from a Microsoft 40.x address). smpro_fw_never_block is the authoritative "this is a mail provider,
+    // never block it" list - checked here as well as at the firewall, so a range the allow-list cache missed is
+    // still caught by the provider's published mail identity.
+    if (function_exists('smpro_fw_never_block') && ($nb = smpro_fw_never_block($ip)) !== '') return $nb . ' (a mail provider — never blocked)';
     if (function_exists('smpro_bg_crawler_shield')) { $cs = smpro_bg_crawler_shield($ip); if (!empty($cs['crawler'])) return 'a verified ' . $cs['name']; }
     return '';
 }

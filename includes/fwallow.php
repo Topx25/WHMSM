@@ -172,7 +172,7 @@ function smpro_fw_allow_providers() {
             'note'      => 'Refreshed from DNS with the other providers; the seed is Microsoft\'s published netblocks. The plugin refuses to block any of them even by hand.',
             'fetch_spf' => ['spf.protection.outlook.com', 'spfa.protection.outlook.com', 'spfb.protection.outlook.com', 'spfc.protection.outlook.com', 'spf-a.outlook.com', 'spf-b.outlook.com', 'spf-a.hotmail.com'],
             'never_block' => true,
-            'ranges'    => ['40.92.0.0/15','40.107.0.0/16','52.100.0.0/14','52.238.78.88/32','104.47.0.0/17','2a01:111:f400::/48','2a01:111:f403::/48'],
+            'ranges'    => ['40.92.0.0/15','40.96.0.0/11','40.107.0.0/16','52.100.0.0/14','52.238.78.88/32','104.47.0.0/17','2a01:111:f400::/48','2a01:111:f403::/48'],   // 40.96.0.0/11 covers Microsoft 365 / Outlook connecting addresses (e.g. 40.99.x) that the /15 seed missed
         ],
         'cpanel' => [
             'name'   => 'cPanel license servers',
