@@ -85,7 +85,7 @@ foreach ($src['advisories'] as $i => $a) {
     if ($cves) $entry['cves'] = array_keys($cves);
     $title = trim((string)($a['title'] ?? '')); if ($title !== '') $entry['title'] = mb_substr($title, 0, 200);
     $url = trim((string)($a['url'] ?? ''));
-    if ($url !== '') { if (!preg_match('#^https://[\w.\-/%?=&:#]+$#', $url)) va_die("$where: url must be https"); $entry['url'] = $url; }
+    if ($url !== '') { if (!preg_match('~^https://[\w.\-/%?=&:#]+$~', $url)) va_die("$where: url must be https"); $entry['url'] = $url; }
     $seen[$id] = true;
     $clean[] = $entry;
 }
